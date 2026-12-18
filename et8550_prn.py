@@ -42,20 +42,55 @@ REMOTE1_START = bytes.fromhex(  # ESC@ + ESC(R REMOTE1 TI/JS/JH/HD/PP/US/US + ex
     "000008001b000000")
 REMOTE1_END = bytes.fromhex("1b401b285208000052454d4f5445314a450100001b000000")
 
+# --- Windows-driver preamble (default). Jobs built with the Linux-filter preamble above printed with
+# ink smears on heavy coverage; Windows jobs of the same image did not. The Windows remote-mode block
+# additionally carries DP/SN/US/DR (DR 0x42: likely drying time), HD 03 02, and the job adds
+# ESC(A, m:seti, m:setm (paper id) and u:chku. Replicated byte-for-byte from Windows captures.
+def _ti():
+    import datetime
+    t = datetime.datetime.now()
+    return b"TI\x08\x00\x00" + struct.pack(">HBBBBB", t.year, t.month, t.day, t.hour, t.minute, t.second)
+
+def _remote(body):
+    return b"\x1b@\x1b@\x1b(R\x08\x00\x00REMOTE1" + body + b"\x1b\x00\x00\x00"
+
+def windows_preamble():
+    import os
+    jh = b"JH\x0c\x00\x00\x01" + os.urandom(4) + bytes.fromhex("525400c26db1")
+    r1 = _remote(_ti() + bytes.fromhex("55530300000800" "4a53040000000000") + jh + bytes.fromhex("48440300000302"))
+    pad = (b"\x1b(d\xff\x7f" + bytes(32767)) * 2
+    pjl = bytes.fromhex("0000001b0140454a4c20313238342e340a40454a4c20202020200a")
+    r2 = _remote(_ti() + bytes.fromhex(
+        "445002000000" "534e010000"
+        "55530300000001" "55530300000100" "55530300000200" "55530300000700" "55530300000800" "55530300000a00"
+        "44520400004200 00".replace(" ", "") + "50500300000101"))
+    return pjl + r1 + pad + pjl + r2 + b"\x1b(A\x09\x00" + bytes(9)
+
+WINDOWS_END = (b"\x1b@\x1b(R\x08\x00\x00REMOTE1LD\x00\x00\x1b\x00\x00\x00"
+               b"\x1b@\x1b(R\x08\x00\x00REMOTE1LD\x00\x00JE\x01\x00\x00\x1b\x00\x00\x00")
+
 
 def cmd(cls: bytes, name: bytes, payload: bytes = b"") -> bytes:
     """ESC <class> <u32 LE len> <4cc> <payload>"""
     return b"\x1b" + cls + struct.pack("<I", len(payload)) + name + payload
 
 
+PREAMBLE = "windows"   # or "linux" (Epson Linux-filter style)
+
 def job_header(paper, media, codec, cm):
+    from paper_ids import MSID
     pw, ph, mt, ml, rw, rh, _ = PAPERS[paper]
     mid, qual, _ = MEDIA[media]
     rhv2 = codec == "rhv2"
-    out = PJL + REMOTE1_START + b"\x1b(R\x06\x00\x00ESCPR"
+    win = PREAMBLE == "windows" and MSID.get(paper) is not None
+    out = (windows_preamble() if win else PJL + REMOTE1_START) + b"\x1b(R\x06\x00\x00ESCPR"
     # q:setq byte6 = 03 and q:seti byte0 = 01 announce RHV2 bands; 00/00 for RLE.
     out += cmd(b"q", b"setq", bytes([mid, qual, 0, 0, 0, 0, 0x03 if rhv2 else 0, 0, 0]))
     out += cmd(b"q", b"seti", bytes([1 if rhv2 else 0]) + bytes(9))
+    if win:
+        out += cmd(b"m", b"seti", b"\x00")
+        out += cmd(b"m", b"setm", bytes([MSID[paper], 0, 0, 0x63, 0, 0, 0]))
+        out += cmd(b"u", b"chku", b"\x01\x00")
     out += cmd(b"j", b"setj", struct.pack(">IIhhIIH", pw, ph, mt, ml, rw, rh, 0x0100))
     out += cmd(b"p", b"sttp")
     if cm is not None:
@@ -65,7 +100,8 @@ def job_header(paper, media, codec, cm):
 
 
 def job_footer():
-    return cmd(b"p", b"endp", b"\x00") + cmd(b"j", b"endj") + REMOTE1_END
+    end = WINDOWS_END if PREAMBLE == "windows" else REMOTE1_END
+    return cmd(b"p", b"endp", b"\x00") + cmd(b"j", b"endj") + end
 
 
 def packbits_pixels(row: bytes) -> bytes:

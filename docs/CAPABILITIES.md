@@ -20,7 +20,7 @@ Legend: ✅ done and verified · 🟡 implemented, not yet proven on paper · �
 | Paper source: main cassette | 🟡 | The Linux filter emits no source command, so the printer uses its default. |
 | Paper source: rear feed / photo tray / selection | ⬜ | Not encoded at all yet. See T5. |
 | Windows-only media (not in PPD) | ⬜ | See T6. |
-| Windows-only header cmds `m:seti`, `m:setm`, `u:chku` | ⬜ | `m:setm[0]` = Epson paper-size ID (4×6 `0x0A`, 5×7 `0x1C`); byte 3 is `0x63`, meaning unknown. Linux omits all three. See T4. |
+| Windows job preamble (remote-mode DP/SN/US/DR/HD, `ESC(A`, `m:seti`, `m:setm`, `u:chku`, `LD` footer) | 🟡 | Default since 2026-12-18. Byte-identical to the Windows job except timestamp and job ID. Added because Linux-preamble jobs smeared on heavy ink and Windows jobs did not; `DR 42` is likely drying time. `m:setm[0]` = EPS_MSID paper ID (`paper_ids.py`). `PREAMBLE = "linux"` restores the old header. |
 | Custom paper sizes | ⬜ | Epson size ID 99 is "user". See T8. |
 | CD/DVD printing | ⏸ | Low priority. |
 | Decode Epson's own photo jobs (REP rule) | ✅ | REP rule closed; 264/264 Epson photo planes and 260/260 Windows bands decode. |

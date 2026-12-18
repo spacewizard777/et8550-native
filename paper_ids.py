@@ -1,0 +1,2 @@
+"""Epson paper-size IDs (EPS_MSID_*, from the GPL escpr2 headers), matched to PAPERS by size."""
+MSID = {'A4': 0, 'TA4': 0, '4X6FULL': 10, 'T4X6FULL': 10, '2L': 28, 'T2L': 28, 'A6': 4, 'A5': 3, 'A3': 62, 'TA3': 62, 'A3+': 61, 'TA3+': 61, 'B4': 63, 'B5': 5, 'B6': 46, 'L': 15, 'TL': 15, 'INDEX5': 11, '8x10': 12, 'T8x10': 12, '4X7': 43, 'T4X7': 43, 'Postcard': 16, 'TPostcard': 16, 'ENV10': 29, 'EnvDL': 31, 'ENVC4P': 47, 'ENVC6': 30, 'Letter': 1, 'TLetter': 1, 'Legal': 2, 'TLegal': 2, '8K': 77, '16K': 76}
