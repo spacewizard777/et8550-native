@@ -28,6 +28,7 @@ that question in scripts.
 | `--mode` | `auto` · `color` · `icc` · `bw` (see below) | `auto` |
 | `--fit` | `fill` crops to fill the page · `contain` keeps the whole image with a white border | `fill` |
 | `--intent` | `relative` (colorimetric + black-point compensation) · `perceptual`. Applies to icc/bw modes; the TUI asks | `relative` |
+| `--look` | `natural` · `vivid`: an approximation of EPSON Vivid for ICC modes (saturation +18%, gentle S-curve, +3% brightness, applied before the ICC conversion so the profile stays accurate). Tuned by eye, not measured against the printer's Vivid | `natural` |
 | `--lift G` | midtone brightness lift before printing (gamma: 1.05 slight, 1.10 moderate, 1.15 strong). Use it when prints look darker than the screen; the TUI asks | `1.0` |
 | `--preview` | opens a soft proof (ICC modes: paper profile → screen, paper white simulated) and asks before printing; the TUI offers it by default | off |
 | `--copies N`, `--codec rhv2\|rle`, `--dry-run`, `--yes` | | |
