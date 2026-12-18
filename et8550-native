@@ -19,6 +19,8 @@
 #   --intent perceptual|relative   ICC rendering intent for icc/bw modes (default relative + BPC)
 #   --look natural|vivid   vivid = Vivid-style look applied *before* the ICC conversion (saturation +18%,
 #                gentle S-curve, +3% brightness); an approximation of the printer's EPSON Vivid for ICC modes
+#   --shadows S  shadow-only lift, 0..2 (0.5 light, 1 medium, 1.5 strong): raises dark tones, leaves
+#                midtones/highlights; for prints whose shadows block up vs. a bright monitor
 #   --lift G     print-brightness midtone lift (gamma, e.g. 1.10); compensates prints viewed dimmer than a monitor
 #   --preview    open a soft proof of exactly what will print (ICC modes: paper -> screen colours)
 #   --copies N   --codec rhv2|rle   --dry-run   --yes (skip paper prompt)   -h
@@ -53,7 +55,7 @@ media_for() {   # family quality -> PPD MediaType that exists
 }
 
 # ------------------------------------------------------------------ args / TUI
-SRC=""; PAPERC=pgpp; SIZEC=4x6; BL=0; Q=best; MODE=auto; FIT=fill; COPIES=1; CODEC=rhv2; DRY=0; YES=0; PREVIEW=0; INTENT=relative; LIFT=1.0; LOOK=natural
+SRC=""; PAPERC=pgpp; SIZEC=4x6; BL=0; Q=best; MODE=auto; FIT=fill; COPIES=1; CODEC=rhv2; DRY=0; YES=0; PREVIEW=0; INTENT=relative; LIFT=1.0; LOOK=natural; SHADOWS=0
 if [ $# -eq 0 ]; then
   command -v gum >/dev/null || die "gum not installed; use the CLI form (-h)"
   gum style --border rounded --padding "0 2" --foreground 212 "ET-8550 · native 720-dpi photo print"
@@ -71,6 +73,7 @@ if [ $# -eq 0 ]; then
   if [ "$MODE" = icc ]; then
     LOOK=$(printf '%s\n' "natural (print the file as it is)" "vivid   (Vivid-style saturation + contrast, ICC-accurate)" | gum choose --header "Look") || exit 1; LOOK=${LOOK%% *}
   fi
+  SHADOWS=$(printf '%s\n' "0   none" "0.5 light" "1   medium" "1.5 strong" | gum choose --header "Shadow lift (open up dark areas on paper)") || exit 1; SHADOWS=${SHADOWS%% *}
   LIFT=$(printf '%s\n' "1.00 none" "1.05 slight" "1.10 moderate" "1.15 strong" | gum choose --header "Print brightness (midtone lift)") || exit 1; LIFT=${LIFT%% *}
   FIT=$(printf '%s\n' "fill    (crop to page)" "contain (whole image)" | gum choose --header "Framing") || exit 1; FIT=${FIT%% *}
   COPIES=$(gum input --value 1 --header "Copies") || exit 1
@@ -81,7 +84,7 @@ else
     --quality) Q=$2; shift 2;; --mode) MODE=$2; shift 2;; --fit) FIT=$2; shift 2;;
     --copies) COPIES=$2; shift 2;; --codec) CODEC=$2; shift 2;; --dry-run) DRY=1; shift;;
     --yes|-y) YES=1; shift;; --preview|-p) PREVIEW=1; shift;;
-    --intent) INTENT=$2; shift 2;; --lift) LIFT=$2; shift 2;; --look) LOOK=$2; shift 2;; -h|--help) usage;; -*) die "unknown option $1";; *) SRC=$1; shift;; esac; done
+    --intent) INTENT=$2; shift 2;; --lift) LIFT=$2; shift 2;; --look) LOOK=$2; shift 2;; --shadows) SHADOWS=$2; shift 2;; -h|--help) usage;; -*) die "unknown option $1";; *) SRC=$1; shift;; esac; done
 fi
 
 [ -f "$SRC" ] || usage 2
@@ -102,9 +105,14 @@ case $MODE in color) CM=vivid;; icc|bw) CM=nca; [ -f "$ICC" ] || die "ICC profil
 
 # ------------------------------------------------------------------ render raster
 LIFTARGS=(); if [ "$LIFT" != 1.0 ] && [ "$LIFT" != 1.00 ]; then LIFTARGS=(-gamma "$LIFT"); fi
+if [ "$SHADOWS" != 0 ]; then   # 1-D LUT: y = x + S*x*(1-x)^4  (max +0.08*S near x=0.2; black, midtones, white ~unchanged)
+  SLUT="$OUTDIR/.shadow-lut-$SHADOWS.png"
+  magick -size 1x256 gradient:black-white -rotate -90 -fx "u + 1.0*$SHADOWS*u*pow(1-u,4)" "$SLUT"
+  SHADOWARGS=("$SLUT" -clut)
+fi
 case $LOOK in natural) ;; vivid) [ "$MODE" = color ] && die "--look vivid is for icc/bw modes (color mode already uses the printer's Vivid)"
   LIFTARGS+=(-sigmoidal-contrast 2.5x50% -modulate 103,118,100);; *) die "bad --look";; esac
-B=$(basename "${SRC%.*}"); B=${B//[^A-Za-z0-9._-]/_}; TAG=${B:0:50}_${PAPERC}_${SIZEC}$( [ $BL = 1 ] && echo -bl || true)_${MODE}$( [ "$MODE" != color ] && echo "-${INTENT:0:4}" || true)$( [ "$LIFT" != 1.0 ] && [ "$LIFT" != 1.00 ] && echo "-g$LIFT" || true)$( [ "$LOOK" = vivid ] && echo "-vivid" || true)
+B=$(basename "${SRC%.*}"); B=${B//[^A-Za-z0-9._-]/_}; TAG=${B:0:50}_${PAPERC}_${SIZEC}$( [ $BL = 1 ] && echo -bl || true)_${MODE}$( [ "$MODE" != color ] && echo "-${INTENT:0:4}" || true)$( [ "$LIFT" != 1.0 ] && [ "$LIFT" != 1.00 ] && echo "-g$LIFT" || true)$( [ "$LOOK" = vivid ] && echo "-vivid" || true)$( [ "$SHADOWS" != 0 ] && echo "-sh$SHADOWS" || true)
 TIF="$OUTDIR/$TAG.tif"; JOB="$OUTDIR/$TAG.prn"
 read -r W H < <(magick identify -format '%w %h\n' "${SRC}[0]")
 ROT=0; if [ $(( W > H )) != $(( RW > RH )) ]; then ROT=90; fi
@@ -113,7 +121,7 @@ case $INTENT in relative) IARGS=(-intent relative -black-point-compensation);; p
 [ "$MODE" != color ] && COLOR+=("${IARGS[@]}" -profile "$ICC")
 if [ "$FIT" = fill ]; then GEOM=(-resize "${RW}x${RH}^" -gravity center -extent "${RW}x${RH}")
 else GEOM=(-resize "${RW}x${RH}" -background white -gravity center -extent "${RW}x${RH}"); fi
-magick "${SRC}[0]" -auto-orient "${COLOR[0]}" "${COLOR[1]}" "${LIFTARGS[@]}" -rotate $ROT -filter Lanczos "${GEOM[@]}" \
+magick "${SRC}[0]" -auto-orient "${COLOR[0]}" "${COLOR[1]}" "${LIFTARGS[@]}" ${SHADOWARGS[@]+"${SHADOWARGS[@]}"} -rotate $ROT -filter Lanczos "${GEOM[@]}" \
   "${COLOR[@]:2}" +profile '*' -type TrueColor -depth 8 "$TIF"
 
 # ------------------------------------------------------------------ build + verify job
@@ -134,7 +142,7 @@ SZ=$(stat -c %s "$JOB")
 SUMMARY="File    : $SRC
 Paper   : $PLABEL  ($MEDIA)
 Size    : $SIZEC$( [ $BL = 1 ] && echo ' borderless' || true)  ($PSIZE, ${RW}x${RH} px @ 720 dpi)
-Colour  : $MODE  ($([ "$CM" = vivid ] && echo 'sRGB + EPSON Vivid' || echo "ICC: $ICCF, $INTENT, printer colour off"))$( [ "$LIFT" != 1.0 ] && [ "$LIFT" != 1.00 ] && echo ", lift $LIFT" || true)$( [ "$LOOK" = vivid ] && echo ", vivid look" || true)
+Colour  : $MODE  ($([ "$CM" = vivid ] && echo 'sRGB + EPSON Vivid' || echo "ICC: $ICCF, $INTENT, printer colour off"))$( [ "$LIFT" != 1.0 ] && [ "$LIFT" != 1.00 ] && echo ", lift $LIFT" || true)$( [ "$LOOK" = vivid ] && echo ", vivid look" || true)$( [ "$SHADOWS" != 0 ] && echo ", shadow lift $SHADOWS" || true)
 Job     : $JOB  ($((SZ/1048576)) MB, $CODEC)
 Copies  : $COPIES"
 echo "$SUMMARY"

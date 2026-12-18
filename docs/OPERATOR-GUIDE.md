@@ -29,6 +29,7 @@ that question in scripts.
 | `--fit` | `fill` crops to fill the page · `contain` keeps the whole image with a white border | `fill` |
 | `--intent` | `relative` (colorimetric + black-point compensation) · `perceptual`. Applies to icc/bw modes; the TUI asks | `relative` |
 | `--look` | `natural` · `vivid`: an approximation of EPSON Vivid for ICC modes (saturation +18%, gentle S-curve, +3% brightness, applied before the ICC conversion so the profile stays accurate). Tuned by eye, not measured against the printer's Vivid | `natural` |
+| `--shadows S` | shadow-only lift: `0.5` light, `1` medium, `1.5` strong. Curve y = x + S·x·(1−x)⁴, so black, midtones and highlights barely move. Use it when dark areas block up on paper; the TUI asks | `0` |
 | `--lift G` | midtone brightness lift before printing (gamma: 1.05 slight, 1.10 moderate, 1.15 strong). Use it when prints look darker than the screen; the TUI asks | `1.0` |
 | `--preview` | opens a soft proof (ICC modes: paper profile → screen, paper white simulated) and asks before printing; the TUI offers it by default | off |
 | `--copies N`, `--codec rhv2\|rle`, `--dry-run`, `--yes` | | |
@@ -53,6 +54,7 @@ either intent. A print that looks darker usually has one of these causes:
    ~120 cd/m² is the print-matching standard, and laptop and desktop panels are often 250+.
 2. The comparison is against EPSON Vivid, which deliberately brightens and saturates.
 3. The print is still drying. Glossy prints darken slightly over the first hour.
+If the *shadows* specifically print too dark, use `--shadows 1`. It raises dark tones by about 6 L* and midtones by about 2. Note that `--look vivid` deepens shadows slightly (S-curve).
 Fix 1 at the monitor (calibrate to about 100–120 cd/m²), or use `--lift 1.05–1.10` to brighten the
 print to match.
 
