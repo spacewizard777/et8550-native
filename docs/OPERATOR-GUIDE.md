@@ -21,7 +21,7 @@ that question in scripts.
 
 | Option | Values | Default |
 |---|---|---|
-| `--paper` | `pgpp` Premium Glossy · `ultra` Ultra Glossy · `semigloss` · `luster` · `matte` · `velvet` Velvet Fine Art · `glossy` Photo Paper Glossy · `pqij` Photo Quality Ink Jet | `pgpp` |
+| `--paper` | `pgpp` Premium Glossy · `ultra` Ultra Glossy · `semigloss` · `luster` · `matte` · `velvet` Velvet Fine Art · `hotpress` / `hotpressnat` Hot Press Bright / Natural (cotton rag; uses the Velvet Fine Art media setting, feed with `--source rear`) · `glossy` Photo Paper Glossy · `pqij` Photo Quality Ink Jet | `pgpp` |
 | `--size` | `4x6` `5x7` `8x10` `letter` `a4` `13x19` `a3` `a5` `a6` `legal` `4x7` `postcard` `3.5x5` | `4x6` |
 | `--borderless` | uses the borderless version of the size; not every size has one | off |
 | `--quality` | `best` · `high` · `standard`; if a paper doesn't offer the one you pick, the next level down is used | `best` |

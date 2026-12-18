@@ -6,7 +6,7 @@
 #   et8550-native FILE [options]       CLI
 #
 # Options:
-#   --paper  pgpp|ultra|semigloss|luster|matte|velvet|glossy|pqij    (default pgpp)
+#   --paper  pgpp|ultra|semigloss|luster|matte|velvet|hotpress|hotpressnat|glossy|pqij  (default pgpp)
 #   --size   4x6|5x7|8x10|letter|a4|a3|13x19|a5|a6|legal|4x7|postcard (default 4x6)
 #   --borderless              borderless variant of the size
 #   --quality best|high|standard          (default best; not every paper has all three)
@@ -41,6 +41,10 @@ declare -A PAPER=(
   [velvet]="VELVET_FINE|EPSON ET-8550 L8180 Series Velvet Fine Art.icc|Epson Velvet Fine Art"
   [glossy]="LCPP|EPSON ET-8550 L8180 Series Photo Glossy.icc|Epson Photo Paper Glossy"
   [pqij]="SFINE|EPSON ET-8550 L8180 Series Photo Quality Ink Jet.icc|Epson Photo Quality Ink Jet"
+  # Cotton rag: Hot Press has no ET-8550 media type of its own; print with the Velvet Fine Art media setting
+  # (matte black ink, fine-art ink load) + Epson's Hot Press ICC. Feed from the rear (--source rear).
+  [hotpress]="VELVET_FINE|EPSON_ET-8550_L8180_Series_Hot_Press_Bright.icc|Epson Hot Press Bright (100% cotton)"
+  [hotpressnat]="VELVET_FINE|EPSON_ET-8550_L8180_Series_Hot_Press_Natural.icc|Epson Hot Press Natural (100% cotton)"
 )
 declare -A SIZE=([4x6]=4X6FULL [5x7]=2L [8x10]=8x10 [letter]=Letter [a4]=A4 [a3]=A3 [13x19]=A3+ [a3+]=A3+
                  [a5]=A5 [a6]=A6 [legal]=Legal [4x7]=4X7 [postcard]=Postcard [3.5x5]=L)
@@ -61,7 +65,7 @@ if [ $# -eq 0 ]; then
   command -v gum >/dev/null || die "gum not installed; use the CLI form (-h)"
   gum style --border rounded --padding "0 2" --foreground 212 "ET-8550 · native 720-dpi photo print"
   SRC=$(gum file "$HOME/Pictures" --height 20) || exit 1
-  PAPERC=$(printf '%s\n' pgpp ultra semigloss luster matte velvet glossy pqij | gum choose --header "Paper") || exit 1
+  PAPERC=$(printf '%s\n' pgpp ultra semigloss luster matte velvet hotpress hotpressnat glossy pqij | gum choose --header "Paper") || exit 1
   SIZEC=$(printf '%s\n' 4x6 5x7 8x10 letter a4 13x19 a3 a5 a6 legal 4x7 postcard 3.5x5 | gum choose --header "Size") || exit 1
   gum confirm "Borderless?" --default=false && BL=1 || true
   Q=$(printf '%s\n' best high standard | gum choose --header "Quality") || exit 1
