@@ -16,6 +16,8 @@
 #              bw    : ICC route for monochrome images                 (preferred for B&W in side-by-side tests)
 #              auto  : bw if the image is near-neutral, else color
 #   --fit fill|contain        fill = centre-crop to the page (default); contain = whole image, white border
+#   --intent perceptual|relative   ICC rendering intent for icc/bw modes (default relative + BPC)
+#   --lift G     print-brightness midtone lift (gamma, e.g. 1.10); compensates prints viewed dimmer than a monitor
 #   --preview    open a soft proof of exactly what will print (ICC modes: paper -> screen colours)
 #   --copies N   --codec rhv2|rle   --dry-run   --yes (skip paper prompt)   -h
 set -euo pipefail
@@ -49,7 +51,7 @@ media_for() {   # family quality -> PPD MediaType that exists
 }
 
 # ------------------------------------------------------------------ args / TUI
-SRC=""; PAPERC=pgpp; SIZEC=4x6; BL=0; Q=best; MODE=auto; FIT=fill; COPIES=1; CODEC=rhv2; DRY=0; YES=0; PREVIEW=0
+SRC=""; PAPERC=pgpp; SIZEC=4x6; BL=0; Q=best; MODE=auto; FIT=fill; COPIES=1; CODEC=rhv2; DRY=0; YES=0; PREVIEW=0; INTENT=relative; LIFT=1.0
 if [ $# -eq 0 ]; then
   command -v gum >/dev/null || die "gum not installed; use the CLI form (-h)"
   gum style --border rounded --padding "0 2" --foreground 212 "ET-8550 · native 720-dpi photo print"
@@ -60,6 +62,11 @@ if [ $# -eq 0 ]; then
   Q=$(printf '%s\n' best high standard | gum choose --header "Quality") || exit 1
   MODE=$(printf '%s\n' "auto  (detect B&W vs colour)" "color (sRGB + EPSON Vivid)" "icc   (paper ICC, printer colour off)" "bw    (paper ICC, B&W)" \
          | gum choose --header "Colour") || exit 1; MODE=${MODE%% *}
+  if [ "$MODE" = icc ] || [ "$MODE" = bw ]; then
+    INTENT=$(printf '%s\n' "relative   (colorimetric + black-point comp.: most accurate in gamut)" "perceptual (compresses whole gamut: smoother saturated/deep tones)" \
+             | gum choose --header "Rendering intent") || exit 1; INTENT=${INTENT%% *}
+  fi
+  LIFT=$(printf '%s\n' "1.00 none" "1.05 slight" "1.10 moderate" "1.15 strong" | gum choose --header "Print brightness (midtone lift)") || exit 1; LIFT=${LIFT%% *}
   FIT=$(printf '%s\n' "fill    (crop to page)" "contain (whole image)" | gum choose --header "Framing") || exit 1; FIT=${FIT%% *}
   COPIES=$(gum input --value 1 --header "Copies") || exit 1
   gum confirm "Show a soft-proof preview before printing?" --default=true && PREVIEW=1 || true
@@ -68,7 +75,8 @@ else
     --paper) PAPERC=$2; shift 2;; --size) SIZEC=$2; shift 2;; --borderless) BL=1; shift;;
     --quality) Q=$2; shift 2;; --mode) MODE=$2; shift 2;; --fit) FIT=$2; shift 2;;
     --copies) COPIES=$2; shift 2;; --codec) CODEC=$2; shift 2;; --dry-run) DRY=1; shift;;
-    --yes|-y) YES=1; shift;; --preview|-p) PREVIEW=1; shift;; -h|--help) usage;; -*) die "unknown option $1";; *) SRC=$1; shift;; esac; done
+    --yes|-y) YES=1; shift;; --preview|-p) PREVIEW=1; shift;;
+    --intent) INTENT=$2; shift 2;; --lift) LIFT=$2; shift 2;; -h|--help) usage;; -*) die "unknown option $1";; *) SRC=$1; shift;; esac; done
 fi
 
 [ -f "$SRC" ] || usage 2
@@ -88,15 +96,17 @@ fi
 case $MODE in color) CM=vivid;; icc|bw) CM=nca; [ -f "$ICC" ] || die "ICC profile missing: $ICC";; *) die "bad --mode";; esac
 
 # ------------------------------------------------------------------ render raster
-B=$(basename "${SRC%.*}"); B=${B//[^A-Za-z0-9._-]/_}; TAG=${B:0:50}_${PAPERC}_${SIZEC}$( [ $BL = 1 ] && echo -bl || true)_${MODE}
+LIFTARGS=(); if [ "$LIFT" != 1.0 ] && [ "$LIFT" != 1.00 ]; then LIFTARGS=(-gamma "$LIFT"); fi
+B=$(basename "${SRC%.*}"); B=${B//[^A-Za-z0-9._-]/_}; TAG=${B:0:50}_${PAPERC}_${SIZEC}$( [ $BL = 1 ] && echo -bl || true)_${MODE}$( [ "$MODE" != color ] && echo "-${INTENT:0:4}" || true)$( [ "${#LIFTARGS[@]}" -gt 0 ] && echo "-g$LIFT" || true)
 TIF="$OUTDIR/$TAG.tif"; JOB="$OUTDIR/$TAG.prn"
 read -r W H < <(magick identify -format '%w %h\n' "${SRC}[0]")
 ROT=0; if [ $(( W > H )) != $(( RW > RH )) ]; then ROT=90; fi
 COLOR=(-profile "$SRGB")                                   # assume sRGB if untagged
-[ "$MODE" != color ] && COLOR+=(-intent relative -black-point-compensation -profile "$ICC")
+case $INTENT in relative) IARGS=(-intent relative -black-point-compensation);; perceptual) IARGS=(-intent perceptual);; *) die "bad --intent";; esac
+[ "$MODE" != color ] && COLOR+=("${IARGS[@]}" -profile "$ICC")
 if [ "$FIT" = fill ]; then GEOM=(-resize "${RW}x${RH}^" -gravity center -extent "${RW}x${RH}")
 else GEOM=(-resize "${RW}x${RH}" -background white -gravity center -extent "${RW}x${RH}"); fi
-magick "${SRC}[0]" -auto-orient "${COLOR[0]}" "${COLOR[1]}" -rotate $ROT -filter Lanczos "${GEOM[@]}" \
+magick "${SRC}[0]" -auto-orient "${COLOR[0]}" "${COLOR[1]}" "${LIFTARGS[@]}" -rotate $ROT -filter Lanczos "${GEOM[@]}" \
   "${COLOR[@]:2}" +profile '*' -type TrueColor -depth 8 "$TIF"
 
 # ------------------------------------------------------------------ build + verify job
@@ -117,7 +127,7 @@ SZ=$(stat -c %s "$JOB")
 SUMMARY="File    : $SRC
 Paper   : $PLABEL  ($MEDIA)
 Size    : $SIZEC$( [ $BL = 1 ] && echo ' borderless' || true)  ($PSIZE, ${RW}x${RH} px @ 720 dpi)
-Colour  : $MODE  ($([ "$CM" = vivid ] && echo 'sRGB + EPSON Vivid' || echo "ICC: $ICCF, printer colour off"))
+Colour  : $MODE  ($([ "$CM" = vivid ] && echo 'sRGB + EPSON Vivid' || echo "ICC: $ICCF, $INTENT, printer colour off"))$( [ "${#LIFTARGS[@]}" -gt 0 ] && echo ", lift $LIFT" || true)
 Job     : $JOB  ($((SZ/1048576)) MB, $CODEC)
 Copies  : $COPIES"
 echo "$SUMMARY"

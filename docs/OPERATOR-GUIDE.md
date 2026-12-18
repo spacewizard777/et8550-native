@@ -27,6 +27,8 @@ that question in scripts.
 | `--quality` | `best` · `high` · `standard`; if a paper doesn't offer the one you pick, the next level down is used | `best` |
 | `--mode` | `auto` · `color` · `icc` · `bw` (see below) | `auto` |
 | `--fit` | `fill` crops to fill the page · `contain` keeps the whole image with a white border | `fill` |
+| `--intent` | `relative` (colorimetric + black-point compensation) · `perceptual`. Applies to icc/bw modes; the TUI asks | `relative` |
+| `--lift G` | midtone brightness lift before printing (gamma: 1.05 slight, 1.10 moderate, 1.15 strong). Use it when prints look darker than the screen; the TUI asks | `1.0` |
 | `--preview` | opens a soft proof (ICC modes: paper profile → screen, paper white simulated) and asks before printing; the TUI offers it by default | off |
 | `--copies N`, `--codec rhv2\|rle`, `--dry-run`, `--yes` | | |
 
@@ -42,6 +44,16 @@ that question in scripts.
 The ICC profiles are in `~/.local/share/icc/`. Images without an embedded profile are treated as sRGB.
 If you've already converted to the paper profile in darktable, export as sRGB with the conversion
 done, or use `et8550_prn.py --cm nca` directly (see Low level).
+
+### Prints darker than the screen?
+The ICC conversion itself barely darkens anything. On Premium Glossy, skin tones lose about 1 L* in
+either intent. A print that looks darker usually has one of these causes:
+1. The monitor is brighter than the light the print is viewed under. This is the usual cause:
+   ~120 cd/m² is the print-matching standard, and laptop and desktop panels are often 250+.
+2. The comparison is against EPSON Vivid, which deliberately brightens and saturates.
+3. The print is still drying. Glossy prints darken slightly over the first hour.
+Fix 1 at the monitor (calibrate to about 100–120 cd/m²), or use `--lift 1.05–1.10` to brighten the
+print to match.
 
 ## Loading paper
 
