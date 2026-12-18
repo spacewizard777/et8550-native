@@ -1,0 +1,6 @@
+__pycache__/
+*.prn
+*.tif
+*.icc
+*.icm
+cache/

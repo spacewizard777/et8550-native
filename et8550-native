@@ -1,0 +1,155 @@
+#!/bin/bash
+# et8550-native — fully native Linux, 720-dpi best-quality printing on the Epson ET-8550.
+# No VM, no Windows. Clean-room RHV2 encoder (et8550_prn.py + rhv2.py).
+#
+#   et8550-native                      guided TUI (gum)
+#   et8550-native FILE [options]       CLI
+#
+# Options:
+#   --paper  pgpp|ultra|semigloss|luster|matte|velvet|glossy|pqij    (default pgpp)
+#   --size   4x6|5x7|8x10|letter|a4|a3|13x19|a5|a6|legal|4x7|postcard (default 4x6)
+#   --borderless              borderless variant of the size
+#   --quality best|high|standard          (default best; not every paper has all three)
+#   --mode   auto|color|icc|bw  colour policy (default auto):
+#              color : sRGB pixels, printer "EPSON Vivid" colour      (preferred for colour in side-by-side tests)
+#              icc   : convert to the paper's ICC, printer colour OFF (No Color Adjustment)
+#              bw    : ICC route for monochrome images                 (preferred for B&W in side-by-side tests)
+#              auto  : bw if the image is near-neutral, else color
+#   --fit fill|contain        fill = centre-crop to the page (default); contain = whole image, white border
+#   --preview    open a soft proof of exactly what will print (ICC modes: paper -> screen colours)
+#   --copies N   --codec rhv2|rle   --dry-run   --yes (skip paper prompt)   -h
+set -euo pipefail
+D=$(dirname "$(readlink -f "$0")")
+PRN="$D/et8550_prn.py"; QUEUE="${ET8550_QUEUE:-EPSON-ET-8550-escpr2}"
+ICCDIR="${ET8550_ICCDIR:-$HOME/.local/share/icc}"; SRGB=/usr/share/color/icc/colord/sRGB.icc
+OUTDIR="${ET8550_OUTDIR:-$HOME/Pictures/et8550}"; mkdir -p "$OUTDIR"
+
+# paper code -> "EPSON-MEDIA-FAMILY|ICC file|label"
+declare -A PAPER=(
+  [pgpp]="PMPHOTO|EPSON ET-8550 L8180 Series Premium Glossy.icc|Epson Premium Photo Paper Glossy"
+  [ultra]="PLATINA|EPSON ET-8550 L8180 Series Ultra Glossy.icc|Epson Ultra Premium Photo Paper Glossy"
+  [semigloss]="PSGLOS|EPSON ET-8550 L8180 Series Premium Semigloss.icc|Epson Premium Photo Paper Semi-gloss"
+  [luster]="PSGLOS|EPSON ET-8550 L8180 Series Premium Luster.icc|Epson Premium Luster (prints as Semi-gloss media)"
+  [matte]="PMMATT|EPSON ET-8550 L8180 Series Matte.icc|Epson Premium Presentation / Photo Paper Matte"
+  [velvet]="VELVET_FINE|EPSON ET-8550 L8180 Series Velvet Fine Art.icc|Epson Velvet Fine Art"
+  [glossy]="LCPP|EPSON ET-8550 L8180 Series Photo Glossy.icc|Epson Photo Paper Glossy"
+  [pqij]="SFINE|EPSON ET-8550 L8180 Series Photo Quality Ink Jet.icc|Epson Photo Quality Ink Jet"
+)
+declare -A SIZE=([4x6]=4X6FULL [5x7]=2L [8x10]=8x10 [letter]=Letter [a4]=A4 [a3]=A3 [13x19]=A3+ [a3+]=A3+
+                 [a5]=A5 [a6]=A6 [legal]=Legal [4x7]=4X7 [postcard]=Postcard [3.5x5]=L)
+
+usage() { sed -n 2,22p "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+die() { echo "error: $*" >&2; exit 1; }
+
+media_for() {   # family quality -> PPD MediaType that exists
+  local fam=$1 q=$2 m
+  for m in "${fam}_$( [ "$q" = best ] && echo HIGH || ([ "$q" = high ] && echo NORMAL || echo DRAFT))" "${fam}_HIGH" "${fam}_NORMAL"; do
+    python3 -c "import sys;sys.path.insert(0,'$D');from paper_tables import MEDIA;sys.exit(0 if '$m' in MEDIA else 1)" && { echo "$m"; return; }
+  done; return 1
+}
+
+# ------------------------------------------------------------------ args / TUI
+SRC=""; PAPERC=pgpp; SIZEC=4x6; BL=0; Q=best; MODE=auto; FIT=fill; COPIES=1; CODEC=rhv2; DRY=0; YES=0; PREVIEW=0
+if [ $# -eq 0 ]; then
+  command -v gum >/dev/null || die "gum not installed; use the CLI form (-h)"
+  gum style --border rounded --padding "0 2" --foreground 212 "ET-8550 · native 720-dpi photo print"
+  SRC=$(gum file "$HOME/Pictures" --height 20) || exit 1
+  PAPERC=$(printf '%s\n' pgpp ultra semigloss luster matte velvet glossy pqij | gum choose --header "Paper") || exit 1
+  SIZEC=$(printf '%s\n' 4x6 5x7 8x10 letter a4 13x19 a3 a5 a6 legal 4x7 postcard 3.5x5 | gum choose --header "Size") || exit 1
+  gum confirm "Borderless?" --default=false && BL=1 || true
+  Q=$(printf '%s\n' best high standard | gum choose --header "Quality") || exit 1
+  MODE=$(printf '%s\n' "auto  (detect B&W vs colour)" "color (sRGB + EPSON Vivid)" "icc   (paper ICC, printer colour off)" "bw    (paper ICC, B&W)" \
+         | gum choose --header "Colour") || exit 1; MODE=${MODE%% *}
+  FIT=$(printf '%s\n' "fill    (crop to page)" "contain (whole image)" | gum choose --header "Framing") || exit 1; FIT=${FIT%% *}
+  COPIES=$(gum input --value 1 --header "Copies") || exit 1
+  gum confirm "Show a soft-proof preview before printing?" --default=true && PREVIEW=1 || true
+else
+  while [ $# -gt 0 ]; do case $1 in
+    --paper) PAPERC=$2; shift 2;; --size) SIZEC=$2; shift 2;; --borderless) BL=1; shift;;
+    --quality) Q=$2; shift 2;; --mode) MODE=$2; shift 2;; --fit) FIT=$2; shift 2;;
+    --copies) COPIES=$2; shift 2;; --codec) CODEC=$2; shift 2;; --dry-run) DRY=1; shift;;
+    --yes|-y) YES=1; shift;; --preview|-p) PREVIEW=1; shift;; -h|--help) usage;; -*) die "unknown option $1";; *) SRC=$1; shift;; esac; done
+fi
+
+[ -f "$SRC" ] || usage 2
+[ -n "${PAPER[$PAPERC]:-}" ] || die "unknown paper '$PAPERC'"
+[ -n "${SIZE[$SIZEC]:-}" ] || die "unknown size '$SIZEC'"
+IFS='|' read -r FAM ICCF PLABEL <<<"${PAPER[$PAPERC]}"
+PSIZE=${SIZE[$SIZEC]}; [ $BL = 1 ] && PSIZE="T$PSIZE"
+MEDIA=$(media_for "$FAM" "$Q") || die "no media for $PAPERC/$Q"
+read -r RW RH < <(python3 -c "import sys;sys.path.insert(0,'$D');from paper_tables import PAPERS as P;p=P.get('$PSIZE');print(p[4],p[5]) if p else sys.exit(1)") \
+  || die "size $PSIZE${BL:+ (borderless)} not supported by this printer"
+ICC="$ICCDIR/$ICCF"
+
+if [ "$MODE" = auto ]; then
+  SAT=$(magick "$SRC" -resize 300x300 -colorspace HSL -channel G -separate -format '%[fx:mean]' info:)
+  MODE=$(python3 -c "print('bw' if $SAT < 0.06 else 'color')"); echo "auto: saturation $SAT -> $MODE"
+fi
+case $MODE in color) CM=vivid;; icc|bw) CM=nca; [ -f "$ICC" ] || die "ICC profile missing: $ICC";; *) die "bad --mode";; esac
+
+# ------------------------------------------------------------------ render raster
+B=$(basename "${SRC%.*}"); B=${B//[^A-Za-z0-9._-]/_}; TAG=${B:0:50}_${PAPERC}_${SIZEC}$( [ $BL = 1 ] && echo -bl || true)_${MODE}
+TIF="$OUTDIR/$TAG.tif"; JOB="$OUTDIR/$TAG.prn"
+read -r W H < <(magick identify -format '%w %h\n' "${SRC}[0]")
+ROT=0; if [ $(( W > H )) != $(( RW > RH )) ]; then ROT=90; fi
+COLOR=(-profile "$SRGB")                                   # assume sRGB if untagged
+[ "$MODE" != color ] && COLOR+=(-intent relative -black-point-compensation -profile "$ICC")
+if [ "$FIT" = fill ]; then GEOM=(-resize "${RW}x${RH}^" -gravity center -extent "${RW}x${RH}")
+else GEOM=(-resize "${RW}x${RH}" -background white -gravity center -extent "${RW}x${RH}"); fi
+magick "${SRC}[0]" -auto-orient "${COLOR[0]}" "${COLOR[1]}" -rotate $ROT -filter Lanczos "${GEOM[@]}" \
+  "${COLOR[@]:2}" +profile '*' -type TrueColor -depth 8 "$TIF"
+
+# ------------------------------------------------------------------ build + verify job
+python3 "$PRN" "$TIF" -o "$JOB" --paper "$PSIZE" --media "$MEDIA" --codec "$CODEC" --cm "$CM" >/dev/null
+python3 - "$JOB" "$PSIZE" "$MEDIA" "$CM" <<EOF || die "job verification failed — not printing"
+import sys, struct; sys.path.insert(0, "$D")
+from escprdump import walk; from paper_tables import PAPERS, MEDIA
+job, size, media, cm = sys.argv[1:]
+c = {n: p for o, n, p in walk(open(job, 'rb').read()) if n in ('q:setq', 'j:setj', 'p:setq')}
+pw, ph, t, l, rw, rh, _ = PAPERS[size]; mid, q, _ = MEDIA[media]
+assert c['j:setj'] == struct.pack('>IIhhIIH', pw, ph, t, l, rw, rh, 0x100), 'geometry'
+assert c['q:setq'][:2] == bytes([mid, q]), 'media/quality'
+assert c['p:setq'][2] == {'vivid': 5, 'nca': 4}[cm], 'colour mode'
+print(f"verified: {size} {rw}x{rh} @720dpi, media 0x{mid:02x} quality {q}, colour {'Vivid' if cm=='vivid' else 'No Color Adjustment'}")
+EOF
+SZ=$(stat -c %s "$JOB")
+
+SUMMARY="File    : $SRC
+Paper   : $PLABEL  ($MEDIA)
+Size    : $SIZEC$( [ $BL = 1 ] && echo ' borderless' || true)  ($PSIZE, ${RW}x${RH} px @ 720 dpi)
+Colour  : $MODE  ($([ "$CM" = vivid ] && echo 'sRGB + EPSON Vivid' || echo "ICC: $ICCF, printer colour off"))
+Job     : $JOB  ($((SZ/1048576)) MB, $CODEC)
+Copies  : $COPIES"
+echo "$SUMMARY"
+
+if [ $PREVIEW = 1 ]; then
+  PV="${TIF%.tif}.proof.jpg"
+  if [ "$MODE" = color ]; then
+    magick "$TIF" -resize 1600x1600 -quality 92 "$PV"        # Vivid is printer-side: proof shows sRGB input
+    NOTE="sRGB input (printer adds EPSON Vivid; paper will be a bit more saturated)"
+  else  # soft proof: paper-space raster -> sRGB, absolute intent simulates paper white
+    magick "$TIF" -profile "$ICC" -intent absolute -profile "$SRGB" -resize 1600x1600 -quality 92 "$PV"
+    NOTE="soft proof of $ICCF (paper white simulated)"
+  fi
+  echo "preview: $PV — $NOTE"
+  VIEWER=$(command -v imv || command -v xdg-open || true)
+  if [ -n "$VIEWER" ] && [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+    "$VIEWER" "$PV" >/dev/null 2>&1 &
+    VPID=$!
+  fi
+  if [ $DRY = 0 ] && [ $YES = 0 ] && [ -t 0 ]; then
+    if command -v gum >/dev/null; then gum confirm "Preview OK — continue to print?" || { echo "not sent"; exit 0; }
+    else read -rp "Preview OK? continue [y/N] " a; [ "$a" = y ] || { echo "not sent"; exit 0; }; fi
+  fi
+  [ -n "${VPID:-}" ] && kill "$VPID" 2>/dev/null || true
+fi
+[ $DRY = 1 ] && { echo "dry run: not sent"; exit 0; }
+
+# ------------------------------------------------------------------ paper gate + send
+if [ $YES = 0 ]; then
+  if command -v gum >/dev/null && [ -t 0 ]; then
+    gum confirm "Loaded: $PLABEL, $SIZEC, in the correct tray? Send to printer?" || { echo "not sent"; exit 0; }
+  else read -rp "Loaded $PLABEL $SIZEC? send [y/N] " a; [ "$a" = y ] || { echo "not sent"; exit 0; }; fi
+fi
+for i in $(seq "$COPIES"); do lp -d "$QUEUE" -o raw -t "$TAG" "$JOB"; done
+echo "sent. CUPS acceptance ≠ paper out — check the print."
