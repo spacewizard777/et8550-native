@@ -10,6 +10,7 @@ colour management. It needs no Windows, no VM, and no Epson closed-source code a
 - **True ICC printing.** "No Color Adjustment" mode switches the printer's colour processing off, so
   your ICC conversion (darktable, ImageMagick, etc.) is the only colour transform. Or use EPSON Vivid
   on sRGB.
+- Companion tool: [dneg](https://github.com/spacewizard777/dneg), digital negatives for cyanotype and Pt/Pd, printed on film through this driver.
 - **34 paper sizes** (12 borderless) and **25 media/quality combinations**, generated from Epson's
   filter.
 
