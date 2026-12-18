@@ -31,6 +31,7 @@ that question in scripts.
 | `--look` | `natural` · `vivid`: an approximation of EPSON Vivid for ICC modes (saturation +18%, gentle S-curve, +3% brightness, applied before the ICC conversion so the profile stays accurate). Tuned by eye, not measured against the printer's Vivid | `natural` |
 | `--shadows S` | shadow-only lift: `0.5` light, `1` medium, `1.5` strong. Curve y = x + S·x·(1−x)⁴, so black, midtones and highlights barely move. Use it when dark areas block up on paper; the TUI asks | `0` |
 | `--lift G` | midtone brightness lift before printing (gamma: 1.05 slight, 1.10 moderate, 1.15 strong). Use it when prints look darker than the screen; the TUI asks | `1.0` |
+| `--source` | `cassette1` · `cassette2` · `rear` · `auto` | photo sizes: cassette1, larger: cassette2 |
 | `--preview` | opens a soft proof (ICC modes: paper profile → screen, paper white simulated) and asks before printing; the TUI offers it by default | off |
 | `--copies N`, `--codec rhv2\|rle`, `--dry-run`, `--yes` | | |
 
@@ -64,7 +65,7 @@ print to match.
 |---|---|
 | 4x6, 5x7, 3.5x5 | Cassette 1 (photo tray, the upper one) |
 | Letter, A4, 8x10 | Cassette 2 (main) |
-| 13x19 / A3+, thick fine art | Rear feed. Paper-source selection isn't built yet, so don't use it today (CAPABILITIES T5). |
+| 13x19 / A3+, thick fine art, film | Rear feed: `--source rear`. One sheet, printable side up (toward the printer front). |
 
 Load glossy side down. Check the paper isn't curled, because curled paper can drag on the print head
 and leave smears.

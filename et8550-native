@@ -22,6 +22,7 @@
 #   --shadows S  shadow-only lift, 0..2 (0.5 light, 1 medium, 1.5 strong): raises dark tones, leaves
 #                midtones/highlights; for prints whose shadows block up vs. a bright monitor
 #   --lift G     print-brightness midtone lift (gamma, e.g. 1.10); compensates prints viewed dimmer than a monitor
+#   --source auto|cassette1|cassette2|rear   paper source (default: cassette1 for photo sizes, cassette2 larger)
 #   --preview    open a soft proof of exactly what will print (ICC modes: paper -> screen colours)
 #   --copies N   --codec rhv2|rle   --dry-run   --yes (skip paper prompt)   -h
 set -euo pipefail
@@ -55,7 +56,7 @@ media_for() {   # family quality -> PPD MediaType that exists
 }
 
 # ------------------------------------------------------------------ args / TUI
-SRC=""; PAPERC=pgpp; SIZEC=4x6; BL=0; Q=best; MODE=auto; FIT=fill; COPIES=1; CODEC=rhv2; DRY=0; YES=0; PREVIEW=0; INTENT=relative; LIFT=1.0; LOOK=natural; SHADOWS=0
+SRC=""; PAPERC=pgpp; SIZEC=4x6; BL=0; Q=best; MODE=auto; FIT=fill; COPIES=1; CODEC=rhv2; DRY=0; YES=0; PREVIEW=0; INTENT=relative; LIFT=1.0; LOOK=natural; SHADOWS=0; SOURCE=""
 if [ $# -eq 0 ]; then
   command -v gum >/dev/null || die "gum not installed; use the CLI form (-h)"
   gum style --border rounded --padding "0 2" --foreground 212 "ET-8550 · native 720-dpi photo print"
@@ -76,6 +77,8 @@ if [ $# -eq 0 ]; then
   SHADOWS=$(printf '%s\n' "0   none" "0.5 light" "1   medium" "1.5 strong" | gum choose --header "Shadow lift (open up dark areas on paper)") || exit 1; SHADOWS=${SHADOWS%% *}
   LIFT=$(printf '%s\n' "1.00 none" "1.05 slight" "1.10 moderate" "1.15 strong" | gum choose --header "Print brightness (midtone lift)") || exit 1; LIFT=${LIFT%% *}
   FIT=$(printf '%s\n' "fill    (crop to page)" "contain (whole image)" | gum choose --header "Framing") || exit 1; FIT=${FIT%% *}
+  SOURCE=$(printf '%s\n' "default    (photo sizes: Cassette 1, larger: Cassette 2)" "cassette1  photo tray" "cassette2  main tray" "rear       rear paper feed (fine art, thick, film)" | gum choose --header "Paper source") || exit 1
+  SOURCE=${SOURCE%% *}; [ "$SOURCE" = default ] && SOURCE=""
   COPIES=$(gum input --value 1 --header "Copies") || exit 1
   gum confirm "Show a soft-proof preview before printing?" --default=true && PREVIEW=1 || true
 else
@@ -84,7 +87,7 @@ else
     --quality) Q=$2; shift 2;; --mode) MODE=$2; shift 2;; --fit) FIT=$2; shift 2;;
     --copies) COPIES=$2; shift 2;; --codec) CODEC=$2; shift 2;; --dry-run) DRY=1; shift;;
     --yes|-y) YES=1; shift;; --preview|-p) PREVIEW=1; shift;;
-    --intent) INTENT=$2; shift 2;; --lift) LIFT=$2; shift 2;; --look) LOOK=$2; shift 2;; --shadows) SHADOWS=$2; shift 2;; -h|--help) usage;; -*) die "unknown option $1";; *) SRC=$1; shift;; esac; done
+    --intent) INTENT=$2; shift 2;; --lift) LIFT=$2; shift 2;; --look) LOOK=$2; shift 2;; --shadows) SHADOWS=$2; shift 2;; --source) SOURCE=$2; shift 2;; -h|--help) usage;; -*) die "unknown option $1";; *) SRC=$1; shift;; esac; done
 fi
 
 [ -f "$SRC" ] || usage 2
@@ -125,7 +128,8 @@ magick "${SRC}[0]" -auto-orient "${COLOR[0]}" "${COLOR[1]}" "${LIFTARGS[@]}" ${S
   "${COLOR[@]:2}" +profile '*' -type TrueColor -depth 8 "$TIF"
 
 # ------------------------------------------------------------------ build + verify job
-python3 "$PRN" "$TIF" -o "$JOB" --paper "$PSIZE" --media "$MEDIA" --codec "$CODEC" --cm "$CM" >/dev/null
+SRCARGS=(); [ -n "$SOURCE" ] && SRCARGS=(--source "$SOURCE")
+python3 "$PRN" "$TIF" -o "$JOB" --paper "$PSIZE" --media "$MEDIA" --codec "$CODEC" --cm "$CM" "${SRCARGS[@]}" >/dev/null
 python3 - "$JOB" "$PSIZE" "$MEDIA" "$CM" <<EOF || die "job verification failed — not printing"
 import sys, struct; sys.path.insert(0, "$D")
 from escprdump import walk; from paper_tables import PAPERS, MEDIA
@@ -144,6 +148,7 @@ Paper   : $PLABEL  ($MEDIA)
 Size    : $SIZEC$( [ $BL = 1 ] && echo ' borderless' || true)  ($PSIZE, ${RW}x${RH} px @ 720 dpi)
 Colour  : $MODE  ($([ "$CM" = vivid ] && echo 'sRGB + EPSON Vivid' || echo "ICC: $ICCF, $INTENT, printer colour off"))$( [ "$LIFT" != 1.0 ] && [ "$LIFT" != 1.00 ] && echo ", lift $LIFT" || true)$( [ "$LOOK" = vivid ] && echo ", vivid look" || true)$( [ "$SHADOWS" != 0 ] && echo ", shadow lift $SHADOWS" || true)
 Job     : $JOB  ($((SZ/1048576)) MB, $CODEC)
+Source  : ${SOURCE:-default ($(python3 -c "import sys;sys.path.insert(0,'$D');import et8550_prn as e;print({1:'Cassette 1',2:'Cassette 2'}[e.source_byte('$PSIZE')])"))}
 Copies  : $COPIES"
 echo "$SUMMARY"
 
@@ -173,7 +178,7 @@ fi
 # ------------------------------------------------------------------ paper gate + send
 if [ $YES = 0 ]; then
   if command -v gum >/dev/null && [ -t 0 ]; then
-    gum confirm "Loaded: $PLABEL, $SIZEC, in the correct tray? Send to printer?" || { echo "not sent"; exit 0; }
+    gum confirm "Loaded: $PLABEL, $SIZEC, in ${SOURCE:-the default tray}? Send to printer?" || { echo "not sent"; exit 0; }
   else read -rp "Loaded $PLABEL $SIZEC? send [y/N] " a; [ "$a" = y ] || { echo "not sent"; exit 0; }; fi
 fi
 for i in $(seq "$COPIES"); do lp -d "$QUEUE" -o raw -t "$TAG" "$JOB"; done

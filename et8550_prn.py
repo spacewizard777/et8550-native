@@ -54,7 +54,17 @@ def _ti():
 def _remote(body):
     return b"\x1b@\x1b@\x1b(R\x08\x00\x00REMOTE1" + body + b"\x1b\x00\x00\x00"
 
-def windows_preamble():
+# Paper source = last byte of remote-mode PP (from Epson's filter, black-box per InputSlot):
+SOURCES = {"rear": 0x00, "cassette1": 0x01, "cassette2": 0x02, "auto": 0xFF}
+SMALL_SIZES = {"4X6FULL", "T4X6FULL", "2L", "T2L", "L", "TL", "4X7", "T4X7", "Postcard", "TPostcard", "A6", "INDEX5"}
+SOURCE = None   # None = by size: photo sizes -> cassette1, larger -> cassette2
+
+def source_byte(paper):
+    if SOURCE is not None:
+        return SOURCES[SOURCE]
+    return SOURCES["cassette1"] if paper in SMALL_SIZES else SOURCES["cassette2"]
+
+def windows_preamble(paper="4X6FULL"):
     import os
     jh = b"JH\x0c\x00\x00\x01" + os.urandom(4) + bytes.fromhex("525400c26db1")
     r1 = _remote(_ti() + bytes.fromhex("55530300000800" "4a53040000000000") + jh + bytes.fromhex("48440300000302"))
@@ -63,7 +73,7 @@ def windows_preamble():
     r2 = _remote(_ti() + bytes.fromhex(
         "445002000000" "534e010000"
         "55530300000001" "55530300000100" "55530300000200" "55530300000700" "55530300000800" "55530300000a00"
-        "44520400004200 00".replace(" ", "") + "50500300000101"))
+        "44520400004200 00".replace(" ", "") + "505003000001" + f"{source_byte(paper):02x}"))
     return pjl + r1 + pad + pjl + r2 + b"\x1b(A\x09\x00" + bytes(9)
 
 WINDOWS_END = (b"\x1b@\x1b(R\x08\x00\x00REMOTE1LD\x00\x00\x1b\x00\x00\x00"
@@ -83,7 +93,8 @@ def job_header(paper, media, codec, cm):
     mid, qual, _ = MEDIA[media]
     rhv2 = codec == "rhv2"
     win = PREAMBLE == "windows" and MSID.get(paper) is not None
-    out = (windows_preamble() if win else PJL + REMOTE1_START) + b"\x1b(R\x06\x00\x00ESCPR"
+    linux_pre = REMOTE1_START.replace(bytes.fromhex("50500300000101"), bytes.fromhex("505003000001") + bytes([source_byte(paper)]))
+    out = (windows_preamble(paper) if win else PJL + linux_pre) + b"\x1b(R\x06\x00\x00ESCPR"
     # q:setq byte6 = 03 and q:seti byte0 = 01 announce RHV2 bands; 00/00 for RLE.
     out += cmd(b"q", b"setq", bytes([mid, qual, 0, 0, 0, 0, 0x03 if rhv2 else 0, 0, 0]))
     out += cmd(b"q", b"seti", bytes([1 if rhv2 else 0]) + bytes(9))
@@ -203,6 +214,8 @@ def main():
     ap.add_argument("--media", default="PMPHOTO_HIGH", help="media+quality (e.g. PLATINA_HIGH, VELVET_FINE_HIGH); --list")
     ap.add_argument("--list", action="store_true", help="list papers and media, then exit")
     ap.add_argument("--codec", default="rle", choices=["rle", "rhv2", "rhv2-epson"])
+    ap.add_argument("--source", choices=["auto", "cassette1", "cassette2", "rear"],
+                    help="paper source (default: cassette1 for photo sizes, cassette2 for larger)")
     ap.add_argument("--verify", action="store_true", help="rhv2: decode every band and compare (slow, ~3 min)")
     ap.add_argument("--cm", default="nca", choices=[*CM_MODES, "printer"],
                     help="printer colour mode; 'printer' = omit p:setq (driver default)")
@@ -228,6 +241,8 @@ def main():
     else:
         rgb = load_rgb(a.image, rw, rh, a.fit)
     cm = None if a.cm == "printer" else CM_MODES[a.cm]
+    global SOURCE
+    SOURCE = None if a.source is None else a.source
     if a.codec == "rle":
         job = build_rle(rgb, a.paper, a.media, cm)
     elif a.codec == "rhv2":
