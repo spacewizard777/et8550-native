@@ -17,7 +17,7 @@ Legend: ✅ done and verified · 🟡 implemented, not yet proven on paper · �
 | Borderless (12 sizes) | 🟡 | Negative margins plus expanded raster, from the oracle. Matches Epson for T4X6, T2L, TLetter. |
 | Media types (12 families, 25 media/quality) | 🟡 | `q:setq` byte 0 = media ID. Matches Epson for 5 media spot-checked. |
 | Quality levels | 🟡 | `q:setq` byte 1 = 0 Standard, 1 High, 2 Best/Max. Windows "Best" on Premium Glossy sends the same byte as High (captures). |
-| Paper source selection | 🟡 | `--source auto/cassette1/cassette2/rear`. It is the last byte of remote-mode `PP 03 00 00 01 xx` (00 rear, 01 cassette 1, 02 cassette 2, ff auto), found black-box from Epson's filter. Default by size. The rear feed is not yet proven on paper. |
+| Paper source selection | 🟡 | `--source auto/cassette1/cassette2/rear`. It is the last byte of remote-mode `PP 03 00 00 01 xx` (00 rear, 01 cassette 1, 02 cassette 2, ff auto), found black-box from Epson's filter. Default by size. **Rear feed proven 2026-12-18**: 8×10 UInkIt transparency film, 720 dpi NCA, clean, with a monotonic 21-step wedge. |
 | Windows-only media (not in PPD) | ⬜ | See T6. |
 | Windows job preamble (remote-mode DP/SN/US/DR/HD, `ESC(A`, `m:seti`, `m:setm`, `u:chku`, `LD` footer) | 🟡 | Default since 2026-12-18. Byte-identical to the Windows job except timestamp and job ID. Added because Linux-preamble jobs smeared on heavy ink and Windows jobs did not; `DR 42` is likely drying time. `m:setm[0]` = EPS_MSID paper ID (`paper_ids.py`). `PREAMBLE = "linux"` restores the old header. |
 | Custom paper sizes | ⬜ | Epson size ID 99 is "user". See T8. |
