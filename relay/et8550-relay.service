@@ -1,0 +1,22 @@
+[Unit]
+Description=ET-8550 print relay (phone -> et8550-native -> printer)
+After=network-online.target
+
+[Service]
+# Restrict to your Tailscale login with a local drop-in (keeps it out of the repo):
+#   systemctl --user edit et8550-relay
+#     [Service]
+#     Environment=RELAY_ALLOW_LOGINS=you@github
+ExecStart=/usr/bin/python3 %h/Projects/et8550-native/relay/et8550-relay.py
+Environment=RELAY_BIND=127.0.0.1 RELAY_PORT=8114
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=%h/.local/state/et8550-relay
+ProtectHome=read-only
+UMask=0077
+
+[Install]
+WantedBy=default.target

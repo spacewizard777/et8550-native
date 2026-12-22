@@ -67,3 +67,7 @@ job verification.
 
 ## License
 MIT. See [LICENSE](LICENSE).
+
+## Printing from a phone
+
+`relay/` is a small web app that lets a phone print through et8550-native (shadow lift, 720 dpi, proof first) instead of the printer's built-in AirPrint path. See [relay/README.md](relay/README.md).
