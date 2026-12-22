@@ -170,6 +170,35 @@ def prune() -> None:
             pass
 
 
+def thumb(src: Path, out: Path) -> None:
+    subprocess.run(["magick", f"{src}[0]", "-auto-orient", "-resize", "1200x1200", "-quality", "88", str(out)],
+                   capture_output=True, timeout=120)
+
+
+def stage(upload_name: str, data: bytes) -> str:
+    """Store an upload (from the share-sheet Shortcut) until the form picks paper and size."""
+    sid = secrets.token_urlsafe(18)
+    d = SPOOL / sid
+    d.mkdir(parents=True)
+    src = d / ("photo" + safe_ext(upload_name))
+    src.write_bytes(data)
+    thumb(src, d / "original.jpg")
+    if not (d / "original.jpg").is_file():
+        shutil.rmtree(d, ignore_errors=True)
+        raise BadRequest("not an image this server can read")
+    (d / "meta.json").write_text(json.dumps({"staged": True, "upload": upload_name, "photo": src.name,
+                                             "created": time.time()}))
+    return sid
+
+
+def staged_photo(sid: str) -> tuple[str, bytes]:
+    d = job_dir(sid)
+    meta = json.loads((d / "meta.json").read_text())
+    if not meta.get("staged"):
+        raise BadRequest("not a staged upload")
+    return meta["upload"], (d / meta["photo"]).read_bytes()
+
+
 def render(upload_name: str, data: bytes, opts: dict[str, str]) -> str:
     jid = secrets.token_urlsafe(18)
     d = SPOOL / jid
@@ -186,8 +215,7 @@ def render(upload_name: str, data: bytes, opts: dict[str, str]) -> str:
             raise RuntimeError((p.stderr or p.stdout).strip()[-800:] or "render failed")
         info = parse_native_output(p.stdout)
         # Before/after thumbnails: the original next to the shadow-lifted proof.
-        subprocess.run(["magick", f"{src}[0]", "-auto-orient", "-resize", "1200x1200", "-quality", "88",
-                        str(d / "original.jpg")], capture_output=True, timeout=120)
+        thumb(src, d / "original.jpg")
     meta = {"opts": opts, "upload": upload_name, "created": time.time(), "sent": False, **info}
     (d / "meta.json").write_text(json.dumps(meta))
     return jid
@@ -251,12 +279,17 @@ def select(name: str, options: list[tuple[str, str]], default: str) -> str:
     return f"<select name={name} id={name}>{opts}</select>"
 
 
-def form_page() -> bytes:
+def form_page(staged: str | None = None) -> bytes:
+    if staged:
+        photo = (f"<label>Photo</label><img src='img/{staged}/original.jpg' alt=photo style='width:100%;border-radius:8px'>"
+                 f"<input type=hidden name=staged value='{staged}'>")
+    else:
+        photo = "<label for=photo>Photo</label><input type=file name=photo id=photo accept=\"image/*\" required>"
     body = f"""
 <h1>ET-8550 photo print</h1>
 <p class=sub>Rendered on athanor by et8550-native: 720 dpi, shadow lift, verified job. You'll see a proof before anything prints.</p>
 <form method=post action=proof enctype=multipart/form-data onsubmit="document.getElementById('busy').style.display='block';this.querySelector('button').disabled=true">
-<label for=photo>Photo</label><input type=file name=photo id=photo accept="image/*" required>
+{photo}
 <div class=row>
  <div><label for=paper>Paper loaded</label>{select('paper', list(PAPERS.items()), DEFAULTS['paper'])}</div>
  <div><label for=size>Size</label>{select('size', [(s, s) for s in SIZES], DEFAULTS['size'])}</div>
@@ -347,6 +380,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise BadRequest("image missing")
                 return self._send(200, f.read_bytes(), "image/jpeg")
             if path.endswith("/"):
+                q = self.path.partition("?")[2]
+                m2 = re.fullmatch(r"staged=([A-Za-z0-9_-]{16,64})", q)
+                if m2:
+                    job_dir(m2.group(1))
+                    return self._send(200, form_page(m2.group(1)))
                 return self._send(200, form_page())
             if path.endswith("/healthz"):
                 return self._send(200, b"ok\n", "text/plain")
@@ -365,13 +403,37 @@ class Handler(BaseHTTPRequestHandler):
                     raise BadRequest(f"upload must be 1 byte to {MAX_BYTES // 1048576} MB")
                 body = self.rfile.read(n)
                 fields, files = parse_multipart(self.headers.get("Content-Type", ""), body)
-                if "photo" not in files or not files["photo"][1]:
+                if fields.get("staged"):
+                    name, data = staged_photo(fields["staged"])
+                elif "photo" in files and files["photo"][1]:
+                    name, data = files["photo"]
+                else:
                     raise BadRequest("no photo attached")
                 opts = validate(fields)
                 prune()
-                jid = render(files["photo"][0], files["photo"][1], opts)
+                jid = render(name, data, opts)
                 meta = json.loads((SPOOL / jid / "meta.json").read_text())
                 return self._send(200, proof_page(jid, meta))
+            if path.endswith("/api/upload"):
+                # iOS Shortcut "Get Contents of URL": Form body (field photo) or the raw file as the body.
+                n = int(self.headers.get("Content-Length") or 0)
+                if n <= 0 or n > MAX_BYTES:
+                    raise BadRequest(f"upload must be 1 byte to {MAX_BYTES // 1048576} MB")
+                body = self.rfile.read(n)
+                ctype = self.headers.get("Content-Type", "")
+                if ctype.lower().startswith("multipart/form-data"):
+                    _, files = parse_multipart(ctype, body)
+                    if not files:
+                        raise BadRequest("no file in form")
+                    name, data = files.get("photo") or next(iter(files.values()))
+                else:
+                    name, data = "shared" + {"image/heic": ".heic", "image/png": ".png"}.get(ctype.split(";")[0].lower(), ".jpg"), body
+                prune()
+                sid = stage(name, data)
+                host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "localhost"
+                base = path[: -len("api/upload")]
+                url = f"https://{host}{base}?staged={sid}"
+                return self._send(200, json.dumps({"url": url}).encode(), "application/json")
             m = re.search(r"/print/([A-Za-z0-9_-]+)$", path)
             if m:
                 out = send(m.group(1))

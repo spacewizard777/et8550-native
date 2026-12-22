@@ -29,6 +29,21 @@ tailscale serve --bg --https=8451 http://127.0.0.1:8114
 Open `https://<host>.<tailnet>.ts.net:8451/` on the phone (Tailscale app connected) and add it to
 the Home Screen.
 
+## Share sheet (iOS Shortcut)
+
+Apps such as Epson Create can't print to a server, but they can Share/Save an image. A Shortcut
+in the share sheet uploads it and opens the relay with the photo preloaded:
+
+1. Shortcuts -> + -> name it "Print on ET-8550". Shortcut details (i): **Show in Share Sheet**
+   on, input type **Images**. If there's no input: **Ask For Photos**.
+2. **Get Contents of URL**: `https://<host>.<tailnet>.ts.net:8451/api/upload`, Method **POST**,
+   Request Body **File** -> *Shortcut Input*. (Form body with a file field `photo` works too.)
+3. **Get Dictionary Value**: key `url` from *Contents of URL*.
+4. **Open URLs**: *Dictionary Value* (opens Safari on the form with the photo loaded).
+
+`POST /api/upload` returns `{"url": ".../?staged=<id>"}`; the staged photo can be proofed
+several times with different settings for 24 h.
+
 ## Security model
 
 - Listens on loopback only; the only way in is `tailscale serve`, which is tailnet-only and sets
